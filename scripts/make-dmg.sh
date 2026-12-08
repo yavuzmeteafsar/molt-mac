@@ -15,4 +15,7 @@ ln -s /Applications "$STAGE/Applications"
 mkdir -p "$(dirname "$OUTPUT")"
 rm -f "$OUTPUT"
 hdiutil create -volname "Molt" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$OUTPUT" >/dev/null
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+    codesign --force --sign "$SIGN_IDENTITY" --timestamp "$OUTPUT"
+fi
 echo "✓ $OUTPUT"

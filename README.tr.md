@@ -58,8 +58,9 @@ Mac'ine uygun DMG'yi [Releases](../../releases/latest) sayfasından indir:
 
 Aç ve **Molt**'u **Uygulamalar** klasörüne sürükle. macOS 13 Ventura veya üstü gerekiyor.
 
-Molt ad-hoc imzalı ve notarize edilmemiş (bunun için ücretli Apple Developer üyeliği gerekiyor). İlk açılışta macOS
-uygulamayı engeller: **Sistem Ayarları → Gizlilik ve Güvenlik** bölümünde aşağı kaydırıp **Yine de Aç**'a tıkla.
+Molt Developer ID ile imzalı ve Apple tarafından notarize edilmiş (1.1.1'den beri), internetten indirilen her uygulama
+gibi açılır. 1.1.1'den eski sürümler notarize edilmemiştir: macOS ilk açılışta onları engeller, **Sistem Ayarları →
+Gizlilik ve Güvenlik** bölümündeki **Yine de Aç** ile açılırlar.
 
 **Molt ile Dönüştür** ilk açılıştan sonra görünmezse **Sistem Ayarları → Klavye → Klavye Kestirmeleri → Servisler →
 Dosyalar ve Klasörler** altından aç.

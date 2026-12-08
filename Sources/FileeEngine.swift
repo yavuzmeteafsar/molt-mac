@@ -83,7 +83,7 @@ final class FileeEngine {
     }
 
     static var bundledCLI: URL {
-        Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/engine/filee-cli")
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/engine/filee-cli")
     }
 
     var isBundled: Bool {
@@ -93,8 +93,10 @@ final class FileeEngine {
 
     static func cliURL(fromUserChoice url: URL) -> URL {
         if url.pathExtension.lowercased() == "app" {
-            let embedded = url.appendingPathComponent("Contents/MacOS/engine/filee-cli")
-            if FileManager.default.isExecutableFile(atPath: embedded.path) { return embedded }
+            for path in ["Contents/Resources/engine/filee-cli", "Contents/MacOS/engine/filee-cli"] {
+                let embedded = url.appendingPathComponent(path)
+                if FileManager.default.isExecutableFile(atPath: embedded.path) { return embedded }
+            }
             return url.appendingPathComponent("Contents/MacOS/filee-cli")
         }
         return url
@@ -223,11 +225,17 @@ final class FileeEngine {
             return cached
         }
         lock.unlock()
-        let result = try run(["formats", id])
-        guard result.status == 0 else {
-            throw FileeError.failed(result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
+        let result = try run(["formats", id, "--json"])
+        var set: TargetSet
+        if result.status == 0, let parsed = Self.parseTargets(json: result.stdout) {
+            set = parsed
+        } else {
+            let text = try run(["formats", id])
+            guard text.status == 0 else {
+                throw FileeError.failed(Self.errorMessage(text))
+            }
+            set = Self.parseTargets(text: text.stdout)
         }
-        var set = Self.parseTargets(result.stdout)
         if info(id)?.category == "Archive", id != Self.folderId, !set.now.contains(Self.folderId) {
             set = TargetSet(now: [Self.folderId] + set.now, withEngines: set.withEngines)
         }
@@ -237,7 +245,21 @@ final class FileeEngine {
         return set
     }
 
-    static func parseTargets(_ text: String) -> TargetSet {
+    private struct TargetsDocument: Decodable {
+        let targets: [String]
+        let withEngines: [String]?
+    }
+
+    private struct ErrorDocument: Decodable {
+        let error: String
+    }
+
+    static func parseTargets(json text: String) -> TargetSet? {
+        guard let document = try? JSONDecoder().decode(TargetsDocument.self, from: Data(text.utf8)) else { return nil }
+        return TargetSet(now: document.targets, withEngines: document.withEngines ?? [])
+    }
+
+    static func parseTargets(text: String) -> TargetSet {
         var now: [String] = []
         var later: [String] = []
         var inOptional = false
@@ -256,6 +278,13 @@ final class FileeEngine {
             if inOptional { later += ids } else { now += ids }
         }
         return TargetSet(now: now, withEngines: later)
+    }
+
+    static func errorMessage(_ result: RunResult) -> String {
+        if let document = try? JSONDecoder().decode(ErrorDocument.self, from: Data(result.stdout.utf8)) {
+            return document.error
+        }
+        return result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func info(_ id: String) -> FormatInfo? {

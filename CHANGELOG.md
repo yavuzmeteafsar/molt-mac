@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.1
+
+- **Signed and notarized:** Molt is signed with a Developer ID and notarized by Apple, so macOS opens it without the
+  "Apple could not verify" warning and no trip to System Settings is needed
+- The embedded Filee engine moved to `Molt.app/Contents/Resources/engine`, as macOS signs every file in
+  `Contents/MacOS` as code; choosing another Molt.app as the engine still works with older versions
+- Filee updated to 2.5.0: calibre installs from the Engines window again, RTF → TXT keeps code's indentation (with
+  LibreOffice), HWPX → TXT keeps line breaks, and the new formats of Filee 2.4 and 2.5
+- The format picker reads Filee's targets as JSON (`filee formats <format> --json`), so formats that need an optional
+  engine keep showing with the next Filee release, whose plain text output changes
+
 ## 1.1.0
 
 - **Engines window** (Molt → Engines…, ⌘,): lists Filee's optional engines with status, version and size, and installs,

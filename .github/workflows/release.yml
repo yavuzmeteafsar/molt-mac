@@ -29,6 +29,33 @@ jobs:
         with:
           global-json-file: vendor/Filee/global.json
 
+      - name: Import the Developer ID certificate
+        id: signing
+        env:
+          CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          if [ -z "$CERT_P12" ]; then
+            echo "::warning::No MACOS_CERT_P12 secret, building with an ad-hoc signature"
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          printf '%s' "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          curl -fsSLo "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F'"' '/Developer ID Application/ { print $2; exit }')"
+          [ -n "$IDENTITY" ] || { echo "::error::MACOS_CERT_P12 has no valid Developer ID Application identity"; exit 1; }
+          echo "keychain=$KEYCHAIN" >> "$GITHUB_OUTPUT"
+          echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+
       - name: Embed Filee engine
         run: sh scripts/embed-engine.sh ${{ matrix.rid }}
 
@@ -36,34 +63,98 @@ jobs:
         env:
           ARCHS: ${{ matrix.arch }}
           ENGINE_DIR: build/engine-${{ matrix.rid }}/cli
+          SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
         run: sh build.sh
 
       - name: Package
         id: package
+        env:
+          SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           case "$VERSION" in [0-9]*) ;; *) VERSION="dev" ;; esac
           NAME="Molt-$VERSION-${{ matrix.arch }}"
           sh scripts/make-dmg.sh build/Molt.app "dist/$NAME.dmg"
-          (cd dist && shasum -a 256 "$NAME.dmg" > "$NAME.dmg.sha256")
-          du -sh build/Molt.app "dist/$NAME.dmg"
+          echo "dmg=dist/$NAME.dmg" >> "$GITHUB_OUTPUT"
+
+      - name: Notarize
+        if: steps.signing.outputs.identity != ''
+        env:
+          DMG: ${{ steps.package.outputs.dmg }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+        run: |
+          set -- --apple-id "$NOTARY_APPLE_ID" --password "$NOTARY_PASSWORD" --team-id "$NOTARY_TEAM_ID"
+          SUBMIT="$(xcrun notarytool submit "$DMG" "$@" --output-format json)"
+          printf '%s\n' "$SUBMIT"
+          ID="$(printf '%s' "$SUBMIT" | plutil -extract id raw -o - -)" || { echo "::error::notarytool returned no submission id"; exit 1; }
+          echo "Submission id: $ID"
+          xcrun notarytool wait "$ID" "$@" --timeout 3h || true
+          STATUS="$(xcrun notarytool info "$ID" "$@" --output-format json | plutil -extract status raw -o - -)" || STATUS="unknown"
+          case "$STATUS" in
+            Accepted) ;;
+            "In Progress")
+              echo "::error::Notarization still in progress after 3 hours: $ID"
+              exit 1
+              ;;
+            *)
+              xcrun notarytool log "$ID" "$@" || true
+              echo "::error::Notarization ended with '$STATUS': $ID"
+              exit 1
+              ;;
+          esac
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          spctl -a -vv -t open --context context:primary-signature "$DMG"
+          MOUNT="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" "$DMG" >/dev/null
+          spctl -a -vv -t exec "$MOUNT/Molt.app"
+          hdiutil detach "$MOUNT" >/dev/null
+
+      - name: Checksum
+        env:
+          DMG: ${{ steps.package.outputs.dmg }}
+        run: |
+          (cd "$(dirname "$DMG")" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
+          du -sh build/Molt.app "$DMG"
 
       - uses: actions/upload-artifact@v4
         with:
           name: molt-${{ matrix.arch }}
           path: dist/*
 
+      - name: Remove the signing keychain
+        if: always() && steps.signing.outputs.keychain != ''
+        run: security delete-keychain "${{ steps.signing.outputs.keychain }}"
+
   release:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
 
+      - name: Release notes from CHANGELOG.md
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v v="$VERSION" '
+            /^## / { if (found) exit; if ($2 == v) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "CHANGELOG.md has no section for $VERSION"; exit 1; }
+          printf '\n**Full changelog:** https://github.com/%s/compare/%s...%s\n' \
+            "$GITHUB_REPOSITORY" "$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || echo "$GITHUB_REF_NAME")" "$GITHUB_REF_NAME" >> notes.md
+          cat notes.md
+
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
-          generate_release_notes: true
+          body_path: notes.md

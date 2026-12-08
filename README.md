@@ -58,8 +58,9 @@ Download the DMG for your Mac from [Releases](../../releases/latest):
 
 Open it and drag **Molt** to **Applications**. macOS 13 Ventura or newer is required.
 
-Molt is ad-hoc signed and not notarized (that needs a paid Apple Developer membership). The first time, macOS will
-refuse to open it: open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+Molt is signed with a Developer ID and notarized by Apple (since 1.1.1), so it opens like any other app downloaded
+from the internet. Versions before 1.1.1 aren't notarized: macOS refuses to open them the first time, and **Open
+Anyway** in **System Settings → Privacy & Security** lets them through.
 
 If **Convert with Molt** doesn't show up after the first launch, turn it on in **System Settings → Keyboard →
 Keyboard Shortcuts → Services → Files and Folders**.

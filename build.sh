@@ -60,32 +60,27 @@ if [ -n "$ENGINE_DIR" ]; then
         exit 1
     }
     echo "▸ Filee motoru gömülüyor"
-    ditto "$ENGINE_DIR" "$APP/Contents/MacOS/engine"
+    ditto "$ENGINE_DIR" "$APP/Contents/Resources/engine"
     if [ -d "$ENGINE_DIR/../licenses" ]; then
         cp "$ENGINE_DIR"/../licenses/* "$APP/Contents/Resources/Licenses/"
     fi
 fi
 
-echo "▸ İmzalanıyor (ad-hoc)"
-xattr -cr "$APP"
-if [ -d "$APP/Contents/MacOS/engine" ]; then
-    find "$APP/Contents/MacOS/engine" -type f | awk '{ print length, $0 }' | sort -rn | cut -d' ' -f2- |
-        while IFS= read -r file; do
-            codesign --force --sign - "$file" >/dev/null 2>&1 || true
-        done
-fi
-if ! codesign --force --sign - "$APP" >/dev/null 2>"$BUILD/codesign.log"; then
-    echo "! codesign başarısız ($(tail -1 "$BUILD/codesign.log")), kurulumda tekrar denenecek"
-fi
+echo "▸ İmzalanıyor (${SIGN_IDENTITY:-ad-hoc})"
+sh scripts/sign.sh "$APP"
 
 echo "✓ $APP"
 
 if [ "${1:-}" = "install" ]; then
     mkdir -p "$INSTALL_DIR"
     rm -rf "$INSTALL_DIR/$APP_NAME.app"
-    ditto --noextattr "$APP" "$INSTALL_DIR/$APP_NAME.app"
-    xattr -cr "$INSTALL_DIR/$APP_NAME.app"
-    codesign --force --sign - "$INSTALL_DIR/$APP_NAME.app" >/dev/null 2>&1 && echo "▸ İmzalandı: $INSTALL_DIR/$APP_NAME.app"
+    if [ -n "${SIGN_IDENTITY:-}" ]; then
+        ditto "$APP" "$INSTALL_DIR/$APP_NAME.app"
+    else
+        ditto --noextattr "$APP" "$INSTALL_DIR/$APP_NAME.app"
+        xattr -cr "$INSTALL_DIR/$APP_NAME.app"
+        codesign --force --sign - "$INSTALL_DIR/$APP_NAME.app" >/dev/null 2>&1 && echo "▸ İmzalandı: $INSTALL_DIR/$APP_NAME.app"
+    fi
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$INSTALL_DIR/$APP_NAME.app" >/dev/null 2>&1 || true
     /System/Library/CoreServices/pbs -update >/dev/null 2>&1 || true
     echo "✓ Kuruldu: $INSTALL_DIR/$APP_NAME.app"
