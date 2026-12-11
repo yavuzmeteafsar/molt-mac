@@ -13,6 +13,7 @@
   <a href="https://github.com/yavuzmeteafsar/molt-mac/releases/latest"><img src="https://img.shields.io/github/v/release/yavuzmeteafsar/molt-mac?color=F06EAA" alt="Release"></a>
   <img src="https://img.shields.io/badge/macOS-13%2B-555" alt="macOS 13+">
   <img src="https://img.shields.io/badge/Apple%20Silicon%20%7C%20Intel-555" alt="Apple Silicon | Intel">
+  <img src="https://img.shields.io/badge/Developer%20ID-signed%20%26%20notarized-555" alt="Developer ID ile imzalı ve notarize edilmiş">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/yavuzmeteafsar/molt-mac?color=555" alt="MIT license"></a>
 </p>
 
@@ -121,7 +122,30 @@ sh scripts/embed-engine.sh osx-arm64
 ENGINE_DIR=build/engine-osx-arm64/cli sh build.sh run
 ```
 
-Release'ler her `v*` tag'inde [GitHub Actions](.github/workflows/release.yml) ile iki mimari için derlenir.
+Motor `Molt.app/Contents/Resources/engine` altına gömülür.
+
+Derlemeyi kendi Developer ID'nle imzalamak için `SIGN_IDENTITY`'yi ver (`security find-identity -v -p codesigning`
+seninkini listeler). `scripts/sign.sh` motorun ikili dosyalarını ve uygulamayı hardened runtime ile imzalar:
+
+```sh
+SIGN_IDENTITY="Developer ID Application: Adın Soyadın (TEAMID)" ENGINE_DIR=build/engine-osx-arm64/cli sh build.sh
+```
+
+`build/` klasörü iCloud Drive'ın eşitlediği bir yerde olmamalı (Masaüstü ve Belgeler dahil): iCloud uygulama
+paketine Finder bilgisi ekler ve `codesign` bunu reddeder. Bir symlink yeterli, örneğin
+`ln -s ~/Library/Caches/molt-build build`.
+
+Release'ler her `v*` tag'inde [GitHub Actions](.github/workflows/release.yml) ile derlenir: tek bir macOS runner iki
+mimariyi de derler, her DMG'yi imzalar, notarize eder ve onayı ekler. Bu repository secret'ları olmayan bir fork
+ad-hoc imzalı DMG'ler alır:
+
+| Secret | Değer |
+|---|---|
+| `MACOS_CERT_P12` | Developer ID Application sertifikası ve anahtarı, `.p12` olarak, base64 kodlu |
+| `MACOS_CERT_PASSWORD` | `.p12` şifresi |
+| `NOTARY_APPLE_ID` | Geliştirici hesabının Apple ID'si |
+| `NOTARY_PASSWORD` | O Apple ID için uygulamaya özel şifre |
+| `NOTARY_TEAM_ID` | Team ID |
 
 ## Teşekkürler ve lisanslar
 

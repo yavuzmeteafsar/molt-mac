@@ -11,14 +11,6 @@ permissions:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - rid: osx-arm64
-            arch: arm64
-          - rid: osx-x64
-            arch: x86_64
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -56,72 +48,35 @@ jobs:
           echo "keychain=$KEYCHAIN" >> "$GITHUB_OUTPUT"
           echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
 
-      - name: Embed Filee engine
-        run: sh scripts/embed-engine.sh ${{ matrix.rid }}
-
-      - name: Build Molt.app
-        env:
-          ARCHS: ${{ matrix.arch }}
-          ENGINE_DIR: build/engine-${{ matrix.rid }}/cli
-          SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
-        run: sh build.sh
-
-      - name: Package
-        id: package
+      - name: Build, sign and notarize both architectures
         env:
           SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          case "$VERSION" in [0-9]*) ;; *) VERSION="dev" ;; esac
-          NAME="Molt-$VERSION-${{ matrix.arch }}"
-          sh scripts/make-dmg.sh build/Molt.app "dist/$NAME.dmg"
-          echo "dmg=dist/$NAME.dmg" >> "$GITHUB_OUTPUT"
-
-      - name: Notarize
-        if: steps.signing.outputs.identity != ''
-        env:
-          DMG: ${{ steps.package.outputs.dmg }}
           NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
           NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
           NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
         run: |
-          set -- --apple-id "$NOTARY_APPLE_ID" --password "$NOTARY_PASSWORD" --team-id "$NOTARY_TEAM_ID"
-          SUBMIT="$(xcrun notarytool submit "$DMG" "$@" --output-format json)"
-          printf '%s\n' "$SUBMIT"
-          ID="$(printf '%s' "$SUBMIT" | plutil -extract id raw -o - -)" || { echo "::error::notarytool returned no submission id"; exit 1; }
-          echo "Submission id: $ID"
-          xcrun notarytool wait "$ID" "$@" --timeout 3h || true
-          STATUS="$(xcrun notarytool info "$ID" "$@" --output-format json | plutil -extract status raw -o - -)" || STATUS="unknown"
-          case "$STATUS" in
-            Accepted) ;;
-            "In Progress")
-              echo "::error::Notarization still in progress after 3 hours: $ID"
-              exit 1
-              ;;
-            *)
-              xcrun notarytool log "$ID" "$@" || true
-              echo "::error::Notarization ended with '$STATUS': $ID"
-              exit 1
-              ;;
-          esac
-          xcrun stapler staple "$DMG"
-          xcrun stapler validate "$DMG"
-          spctl -a -vv -t open --context context:primary-signature "$DMG"
-          MOUNT="$(mktemp -d)"
-          hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" "$DMG" >/dev/null
-          spctl -a -vv -t exec "$MOUNT/Molt.app"
-          hdiutil detach "$MOUNT" >/dev/null
-
-      - name: Checksum
-        env:
-          DMG: ${{ steps.package.outputs.dmg }}
-        run: |
-          (cd "$(dirname "$DMG")" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
-          du -sh build/Molt.app "$DMG"
+          VERSION="${GITHUB_REF_NAME#v}"
+          case "$VERSION" in [0-9]*) ;; *) VERSION="dev" ;; esac
+          mkdir -p dist
+          for target in osx-arm64:arm64 osx-x64:x86_64; do
+            RID="${target%%:*}"
+            ARCH="${target##*:}"
+            NAME="Molt-$VERSION-$ARCH"
+            echo "::group::$NAME"
+            sh scripts/embed-engine.sh "$RID"
+            ARCHS="$ARCH" ENGINE_DIR="build/engine-$RID/cli" sh build.sh
+            sh scripts/make-dmg.sh build/Molt.app "dist/$NAME.dmg"
+            if [ -n "$SIGN_IDENTITY" ]; then
+              sh scripts/notarize.sh "dist/$NAME.dmg"
+            fi
+            (cd dist && shasum -a 256 "$NAME.dmg" > "$NAME.dmg.sha256")
+            du -sh build/Molt.app "dist/$NAME.dmg"
+            echo "::endgroup::"
+          done
 
       - uses: actions/upload-artifact@v4
         with:
-          name: molt-${{ matrix.arch }}
+          name: molt
           path: dist/*
 
       - name: Remove the signing keychain

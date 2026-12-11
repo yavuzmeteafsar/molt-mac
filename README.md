@@ -13,6 +13,7 @@
   <a href="https://github.com/yavuzmeteafsar/molt-mac/releases/latest"><img src="https://img.shields.io/github/v/release/yavuzmeteafsar/molt-mac?color=F06EAA" alt="Release"></a>
   <img src="https://img.shields.io/badge/macOS-13%2B-555" alt="macOS 13+">
   <img src="https://img.shields.io/badge/Apple%20Silicon%20%7C%20Intel-555" alt="Apple Silicon | Intel">
+  <img src="https://img.shields.io/badge/Developer%20ID-signed%20%26%20notarized-555" alt="Signed with a Developer ID and notarized">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/yavuzmeteafsar/molt-mac?color=555" alt="MIT license"></a>
 </p>
 
@@ -120,7 +121,29 @@ sh scripts/embed-engine.sh osx-arm64
 ENGINE_DIR=build/engine-osx-arm64/cli sh build.sh run
 ```
 
-Releases are built by [GitHub Actions](.github/workflows/release.yml) on every `v*` tag, for both architectures.
+The engine goes into `Molt.app/Contents/Resources/engine`.
+
+To sign the build with your own Developer ID, set `SIGN_IDENTITY` (`security find-identity -v -p codesigning` lists
+yours). `scripts/sign.sh` then signs the engine's binaries and the app with the hardened runtime:
+
+```sh
+SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" ENGINE_DIR=build/engine-osx-arm64/cli sh build.sh
+```
+
+Keep `build/` out of a folder synced by iCloud Drive (Desktop & Documents included): iCloud adds Finder information
+to the app bundle and `codesign` rejects it. A symlink works, for example `ln -s ~/Library/Caches/molt-build build`.
+
+Releases are built by [GitHub Actions](.github/workflows/release.yml) on every `v*` tag: one macOS runner builds both
+architectures, then signs, notarizes and staples each DMG. A fork without these repository secrets gets ad-hoc signed
+DMGs instead:
+
+| Secret | Value |
+|---|---|
+| `MACOS_CERT_P12` | Developer ID Application certificate and its key, exported as `.p12`, base64 encoded |
+| `MACOS_CERT_PASSWORD` | Password of the `.p12` |
+| `NOTARY_APPLE_ID` | Apple ID of the developer account |
+| `NOTARY_PASSWORD` | An app-specific password for that Apple ID |
+| `NOTARY_TEAM_ID` | Team ID |
 
 ## Project layout
 
@@ -134,6 +157,9 @@ Sources/AppDelegate.swift          menus, About panel, app lifecycle
 Sources/Localization.swift         English and Turkish strings (MOLT_LANG=tr|en overrides the system language)
 scripts/embed-engine.sh            builds Filee's CLI from the submodule and fetches its bundled engines
 scripts/make-dmg.sh                packages the app into a DMG
+scripts/sign.sh                    signs the engine's binaries and the app (ad-hoc without SIGN_IDENTITY)
+scripts/filee-cli.entitlements     the only entitlement the engine needs: allow-jit for .NET
+scripts/notarize.sh                notarizes, staples and checks a DMG (secrets or NOTARY_PROFILE)
 vendor/Filee                       Filee, as a git submodule pinned to a release tag
 ```
 
